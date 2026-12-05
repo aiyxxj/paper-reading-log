@@ -30,15 +30,15 @@ Our contributions are as follows. DuetServe integrates three tightly coupled com
 
 **LLM Inference Process.** Let $x \in \mathbb{R}^{s\times d}$ denote a single input request, where $s$ is the sequence length (i.e., the number of prompt tokens) and $d$ is the embedding dimension. The forward pass of a Transformer block in typical LLMs such as Qwen (Yang et al., 2025) and Llama (Grattafiori et al., 2024) can be expressed as:
 
-$$
+```math
 \begin{aligned}
-Q &= xW_q,\quad K = xW_k,\quad V = xW_v, & W_{q,k,v} &\in \mathbb{R}^{d\times d},\\
-u &= \operatorname{Softmax}\!\left(QK^\top/\sqrt{d}\right)VW_o, & W_o &\in \mathbb{R}^{d\times d},\\
-v &= \operatorname{LayerNorm}(u+x;\gamma_1,\beta_1), & \gamma_1,\beta_1 &\in\mathbb{R}^{d},\\
-z &= \sigma(vW_1)W_2, & W_1,W_2^\top &\in\mathbb{R}^{d\times m},\\
-y &= \operatorname{LayerNorm}(z+u+x;\gamma_2,\beta_2), & \gamma_2,\beta_2 &\in\mathbb{R}^{d}.
+Q &= xW_q,\quad K = xW_k,\quad V = xW_v, & W_{q,k,v} &\in \mathbb{R}^{d\times d},
+\\ u &= \mathrm{Softmax}\!\left(QK^\top/\sqrt{d}\right)VW_o, & W_o &\in \mathbb{R}^{d\times d},
+\\ v &= \mathrm{LayerNorm}(u+x;\gamma_1,\beta_1), & \gamma_1,\beta_1 &\in\mathbb{R}^{d},
+\\ z &= \sigma(vW_1)W_2, & W_1,W_2^\top &\in\mathbb{R}^{d\times m},
+\\ y &= \mathrm{LayerNorm}(z+u+x;\gamma_2,\beta_2), & \gamma_2,\beta_2 &\in\mathbb{R}^{d}.
 \end{aligned}
-$$
+```
 
 During the prefill phase, the generated $K$ and $V$ matrices are stored in the KV cache. In the decode phase, the decoder layer processes one token at a time, with the input $x \in \mathbb{R}^{1\times d}$. The KV cache is updated by concatenating the newly computed key and value pairs with the existing ones before the attention operation. The rest of the operations in the decoding phase are identical to those in the prefill phase.
 
@@ -96,32 +96,32 @@ To predict potential TBT violations and guide SM partitioning, DuetServe employs
 
 **Token-Level Operators.** Token-level operators depend only on the total number of processed tokens (prefill plus decode) in the batch. These include linear projections, layer normalization, and activation functions. For the linear operator, given $n$ total tokens, embedding dimension $d$, linear input dimension $d_i$, output dimension $d_o$, and element size $b$, the operation and memory costs are
 
-$$
+```math
 F_{\mathrm{lin}} = 2nd_id_o,\qquad B_{\mathrm{lin}} = nd_ib + d_id_ob + nd_ob
-$$
+```
 
 The linear operator accounts for input, output, and full weight tensor movements. This formulation applies to QKV projection ($d_i = d_o = d$), output projection ($d_i = d_o = d$), gate-up projection ($d_i = d, d_o = m$), and down projection ($d_i = m, d_o = d$). Other token-level operators, such as layer normalization and activation functions, follow the same modeling approach with operator-specific FLOP and memory expressions. The latency of token-level operators in general is estimated as $t_{\mathrm{tok}} = \max(F_{\mathrm{tok}}/\Pi_{\mathrm{SM}}, B_{\mathrm{tok}}/\mathcal{B}_{\mathrm{HBM}})$, where $\Pi_{\mathrm{SM}}$ denotes the compute throughput of active SMs, and $\mathcal{B}_{\mathrm{HBM}}$ denotes the achievable HBM bandwidth of the active SMs.
 
 **Sequence-Level Operators.** The attention operation depends on both query and key-value sequence lengths of each request within each batch. For number of attention heads $h_q$, key-value heads $h_{kv}$, and head dimension $d_h = d/h_q$, the per-request FLOPs and memory bytes are given by:
 
-$$
+```math
 \begin{aligned}
-F_{\mathrm{attn/req}}(q,c) &= 4h_q q(q+c)d_h + 2h_q q(q+c),\\
-B_{\mathrm{attn/req}}(q,c) &= 2h_q qd_h b + 2h_{kv}(q+c)d_h b,
+F_{\mathrm{attn/req}}(q,c) &= 4h_q q(q+c)d_h + 2h_q q(q+c),
+\\ B_{\mathrm{attn/req}}(q,c) &= 2h_q qd_h b + 2h_{kv}(q+c)d_h b,
 \end{aligned}
-$$
+```
 
 where $q$ denotes the number of scheduled query tokens and $c$ is the number of cached key-value tokens. The first term in $F_{\mathrm{attn/req}}$ accounts for the dominant matrix multiplication operations in query-key similarity computation and attention-value aggregation, while the second term represents element-wise softmax and scaling operations. The memory term $B_{\mathrm{attn/req}}$ includes reads and writes for query, key, value, and output tensors.
 
 The estimator iterates over the batch, and applies the roofline model to compute attention latency of each request and aggregate the latency:
 
-$$
+```math
 t_{\mathrm{attn}} =
 \sum_{r=1}^{|\mathcal{R}|} \max\!\left(
 \frac{F_{\mathrm{attn/req}}(q_r,c_r)}{\Pi_{\mathrm{SM}}},
 \frac{B_{\mathrm{attn/req}}(q_r,c_r)}{\mathcal{B}_{\mathrm{HBM}}}
 \right),
-$$
+```
 
 where $|\mathcal{R}|$ is the number of scheduled requests, and $(q_r, c_r)$ represent the query and cached token lengths of request $r$.
 
@@ -129,15 +129,15 @@ This modeling is flexible and captures prefill ($q > 1, c = 0$), chunked prefill
 
 **Communication Operators.** When scaling LLM serving across multiple GPUs within a single node, tensor parallelism is widely adopted due to its high efficiency. It requires inter-GPU communication for synchronizing the attention linear layer output $u$ and FFN output $z$ (Section 2). We model this communication cost using a ring AllReduce latency formulation:
 
-$$
+```math
 t_{\mathrm{allreduce}} = 2(N-1)\alpha
 + \frac{2(N-1)B_{\mathrm{lin\_o}}}{N\mathcal{B}_{\mathrm{NVLink}}}
 + \frac{N(N-1)B_{\mathrm{lin\_o}}}{\Pi_{\mathrm{SM}}},
-$$
+```
 
-where $N$ is the number of GPUs, $\alpha$ is the startup latency profiled for the specific GPU platform (e.g., 3 µs for H100), $B_{\mathrm{lin\_o}}$ is the linear operator’s output tensor size in bytes, and $\mathcal{B}_{\mathrm{NVLink}}$ denotes the aggregate unidirectional bandwidth of all NVLink connections on a GPU.
+where $N$ is the number of GPUs, $\alpha$ is the startup latency profiled for the specific GPU platform (e.g., 3 µs for H100), $`B_{\mathrm{lin\_o}}`$ is the linear operator’s output tensor size in bytes, and $\mathcal{B}_{\mathrm{NVLink}}$ denotes the aggregate unidirectional bandwidth of all NVLink connections on a GPU.
 
-The first term captures the fixed startup cost of initiating communication, including link delay and synchronization overheads; the second term models the data transfer time constrained by NVLink bandwidth; and the third term accounts for the local reduction operations performed on each GPU. This formulation reflects the $2(N-1)$ communication rounds in a ring AllReduce protocol, consisting of a scatter-reduce phase followed by an all-gather phase, where each GPU exchanges partial results of size $B_{\mathrm{lin\_o}}/N$ with its two neighbors.
+The first term captures the fixed startup cost of initiating communication, including link delay and synchronization overheads; the second term models the data transfer time constrained by NVLink bandwidth; and the third term accounts for the local reduction operations performed on each GPU. This formulation reflects the $2(N-1)$ communication rounds in a ring AllReduce protocol, consisting of a scatter-reduce phase followed by an all-gather phase, where each GPU exchanges partial results of size $`B_{\mathrm{lin\_o}}/N`$ with its two neighbors.
 
 **Overall Estimation.** DuetServe estimates Transformer block latency by summing the compute and communication costs of all sub-operations. The total model latency is then approximated as: $t_{\mathrm{total}} = L\cdot t_{\mathrm{block}} + t_{\mathrm{cls}}$, where $L$ is the number of layers and $t_{\mathrm{cls}}$ is the latency of the final linear classifier, modeled as a linear operator with input dimension $d_i = d$ and output dimension $d_o = \text{vocab size}$.
 
@@ -176,30 +176,30 @@ Once the roofline model predicts a TBT violation, DuetServe determines how to di
 
 At initialization, DuetServe profiles the achievable compute throughput $\Pi_{\mathrm{SM}}(S)$ and memory bandwidth $\mathcal{B}_{\mathrm{HBM}}(S)$ for each possible SM partition size $S$. For a candidate split assigning $S_d$ SMs to decode and $S_p = S-S_d$ SMs to prefill, the predicted latencies follow the roofline model:
 
-$$
+```math
 \begin{aligned}
-t_p(S_p) &= f_{\mathrm{roofline}}\!\left(\mathcal{R}_{\mathrm{prefill}}, \Pi_{\mathrm{SM}}(S_p), \mathcal{B}_{\mathrm{HBM}}(S_p)\right),\\
-t_d(S_d) &= f_{\mathrm{roofline}}\!\left(\mathcal{R}_{\mathrm{decode}}, \Pi_{\mathrm{SM}}(S_d), \mathcal{B}_{\mathrm{HBM}}(S_d)\right).
+t_p(S_p) &= f_{\mathrm{roofline}}\!\left(\mathcal{R}_{\mathrm{prefill}}, \Pi_{\mathrm{SM}}(S_p), \mathcal{B}_{\mathrm{HBM}}(S_p)\right),
+\\ t_d(S_d) &= f_{\mathrm{roofline}}\!\left(\mathcal{R}_{\mathrm{decode}}, \Pi_{\mathrm{SM}}(S_d), \mathcal{B}_{\mathrm{HBM}}(S_d)\right).
 \end{aligned}
-$$
+```
 
 When proactive SM partitioning is triggered, the decode TBT SLO is already at risk of violation, and the system typically operates in the regime where $t_p(S_p) > t_d(S_d)$. To mitigate idle periods and balance utilization, we execute $k$ decode steps on $S_d$ SMs while one prefill batch runs concurrently on $S_p$ SMs. The total latency of such a configuration is expressed as:
 
-$$
+```math
 t(S_p,S_d,k) = \max\!\left(k\,t_d(S_d),t_p(S_p)\right),
-$$
+```
 
 which indicates that residual compute bubbles may still occur on either the decode or prefill side, depending on the chosen configuration.
 
 Let $T_{\mathrm{decode}}$ denote the number of tokens produced per decode step across the scheduled decode requests, and $T_{\mathrm{prefill}}$ denote the number of tokens in the scheduled prefill batch. The scheduler seeks the configuration $(S_p, S_d, k)$ that maximizes total token throughput under the latency constraint:
 
-$$
+```math
 \begin{aligned}
 \max_{S_p,S_d,k}\quad &\frac{kT_{\mathrm{decode}}+T_{\mathrm{prefill}}}
-{\max\!\left(k\,t_d(S_d),t_p(S_p)\right)}\\
-\text{s.t.}\quad &t_d(S_d) \le \tau_{\mathrm{TBT}},
+{\max\!\left(k\,t_d(S_d),t_p(S_p)\right)}
+\\ \text{s.t.}\quad &t_d(S_d) \le \tau_{\mathrm{TBT}},
 \end{aligned}
-$$
+```
 
 where $\tau_{\mathrm{TBT}}$ is the predefined TBT latency bound.
 
